@@ -121,10 +121,25 @@ public class NativeMailPlugin extends Plugin {
         return sb.toString();
     }
 
-    private static Properties buildSmtpProperties(String host, int port) {
+    private static String extractDomain(String email) {
+        if (email != null) {
+            int atIdx = email.indexOf('@');
+            if (atIdx > 0 && atIdx < email.length() - 1) {
+                String domain = email.substring(atIdx + 1).trim().toLowerCase(Locale.US);
+                if (domain.contains(".") && domain.matches("^[a-z0-9.-]+$")) {
+                    return domain;
+                }
+            }
+        }
+        return "regrafeliz.pt";
+    }
+
+    private static Properties buildSmtpProperties(String host, int port, String senderDomain) {
         Properties props = new Properties();
+        String ehloHost = (senderDomain != null && senderDomain.contains(".")) ? senderDomain : "regrafeliz.pt";
         props.put("mail.smtp.host", host);
         props.put("mail.smtp.port", String.valueOf(port));
+        props.put("mail.smtp.localhost", ehloHost);
         props.put("mail.smtp.auth", "true");
         props.put("mail.smtp.connectiontimeout", "15000");
         props.put("mail.smtp.timeout", "20000");
@@ -226,7 +241,7 @@ public class NativeMailPlugin extends Plugin {
             Transport transport = null;
             try {
                 // 1. Verify SMTP connection & authentication
-                Properties smtpProps = buildSmtpProperties(smtpHost, smtpPort);
+                Properties smtpProps = buildSmtpProperties(smtpHost, smtpPort, extractDomain(email));
                 Session smtpSession = Session.getInstance(smtpProps);
                 transport = smtpSession.getTransport("smtp");
                 transport.connect(smtpHost, smtpPort, email, password);
@@ -314,13 +329,10 @@ public class NativeMailPlugin extends Plugin {
             Thread.currentThread().setContextClassLoader(NativeMailPlugin.class.getClassLoader());
             Transport transport = null;
             try {
-                Properties smtpProps = buildSmtpProperties(sessionData.smtpHost, sessionData.smtpPort);
+                String senderDomain = extractDomain(sessionData.email);
+                Properties smtpProps = buildSmtpProperties(sessionData.smtpHost, sessionData.smtpPort, senderDomain);
                 Session smtpSession = Session.getInstance(smtpProps);
 
-                int atIdx = sessionData.email.indexOf('@');
-                String senderDomain = (atIdx > 0 && atIdx < sessionData.email.length() - 1)
-                    ? sessionData.email.substring(atIdx + 1)
-                    : "regrafeliz.pt";
                 final String customMessageId = "<seguro." + System.currentTimeMillis() + "." + randomHex(6) + "@" + senderDomain + ">";
 
                 MimeMessage message = new MimeMessage(smtpSession) {

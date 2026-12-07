@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import dns from 'dns/promises';
+import http from 'http';
 import net from 'net';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -150,7 +151,9 @@ function getBearerSession(req: Request): { token: string; session: MailSession }
 }
 
 function createSmtpTransporter(session: MailSession) {
+  const senderDomain = session.email.split('@')[1] || 'regrafeliz.pt';
   return nodemailer.createTransport({
+    name: senderDomain,
     host: session.smtpHost,
     port: session.smtpPort,
     secure: session.smtpSecure,
@@ -511,11 +514,16 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  const httpServer = http.createServer(app);
+
   // Mount Vite middleware in dev, or serve static dist/ in production
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: {
+        middlewareMode: true,
+        hmr: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -527,7 +535,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`SeguroEnvio server listening on http://0.0.0.0:${PORT}`);
   });
 }
