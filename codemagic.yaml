@@ -6,9 +6,6 @@ workflows:
     environment:
       node: 22
       java: 21
-      vars:
-        # URL HTTPS do servidor onde está o backend SMTP de geral@regrafeliz.pt
-        VITE_API_BASE_URL: "https://ais-pre-hjwr5l2elz3uucex2vyizl-155760453712.europe-west1.run.app"
     scripts:
       - name: Instalar dependências Node
         script: |
@@ -16,11 +13,12 @@ workflows:
       - name: Compilar aplicação Web (Vite)
         script: |
           npm run build
-      - name: Preparar projeto Android (Capacitor)
+      - name: Preparar projeto Android (Capacitor + SMTP/IMAP Nativo)
         script: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+          node native-android/configure-android.mjs
           npx cap sync android
       - name: Gerar ficheiro APK Android
         script: |
@@ -43,8 +41,6 @@ workflows:
         - regrafeliz_keystore
       node: 22
       java: 21
-      vars:
-        VITE_API_BASE_URL: "https://ais-pre-hjwr5l2elz3uucex2vyizl-155760453712.europe-west1.run.app"
     scripts:
       - name: Instalar dependências Node
         script: |
@@ -52,11 +48,12 @@ workflows:
       - name: Compilar aplicação Web (Vite)
         script: |
           npm run build
-      - name: Preparar e sincronizar Android (Capacitor)
+      - name: Preparar e sincronizar Android (Capacitor + SMTP/IMAP Nativo)
         script: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
+          node native-android/configure-android.mjs
           npx cap sync android
       - name: Gerar APK + AAB Assinado Release
         script: |
