@@ -1,0 +1,79 @@
+workflows:
+  android-apk-debug:
+    name: SeguroEnvio Android APK Universal (Todos os Telemóveis Android 7+)
+    max_build_duration: 30
+    instance_type: linux_x2
+    environment:
+      node: 22
+      java: 17
+      vars:
+        # URL HTTPS do servidor onde está o backend SMTP de geral@regrafeliz.pt
+        VITE_API_BASE_URL: "https://ais-pre-hjwr5l2elz3uucex2vyizl-155760453712.europe-west1.run.app"
+    scripts:
+      - name: Instalar dependências Node
+        script: |
+          npm install --no-audit --no-fund
+      - name: Compilar aplicação Web compatível com todos os Android
+        script: |
+          npm run build
+      - name: Preparar projeto Android Universal (Capacitor)
+        script: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          # Garantir compatibilidade ampla: Android 7.0 (API 24) até Android 15 (API 35)
+          if [ -f "android/variables.gradle" ]; then
+            sed -i 's/minSdkVersion = [0-9]*/minSdkVersion = 24/' android/variables.gradle
+            sed -i 's/compileSdkVersion = [0-9]*/compileSdkVersion = 35/' android/variables.gradle
+            sed -i 's/targetSdkVersion = [0-9]*/targetSdkVersion = 35/' android/variables.gradle
+          fi
+          npx cap sync android
+      - name: Gerar ficheiro APK Universal Android
+        script: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+    artifacts:
+      - android/app/build/outputs/apk/debug/*.apk
+
+  android-apk-release:
+    name: SeguroEnvio Android APK & AAB Assinado (Produção / Play Store)
+    max_build_duration: 30
+    instance_type: linux_x2
+    environment:
+      android_signing:
+        - regrafeliz_keystore
+      node: 22
+      java: 17
+      vars:
+        VITE_API_BASE_URL: "https://ais-pre-hjwr5l2elz3uucex2vyizl-155760453712.europe-west1.run.app"
+    scripts:
+      - name: Instalar dependências Node
+        script: |
+          npm install --no-audit --no-fund
+      - name: Compilar aplicação Web compatível com todos os Android
+        script: |
+          npm run build
+      - name: Preparar e sincronizar Android Universal (API 24-35)
+        script: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          if [ -f "android/variables.gradle" ]; then
+            sed -i 's/minSdkVersion = [0-9]*/minSdkVersion = 24/' android/variables.gradle
+            sed -i 's/compileSdkVersion = [0-9]*/compileSdkVersion = 35/' android/variables.gradle
+            sed -i 's/targetSdkVersion = [0-9]*/targetSdkVersion = 35/' android/variables.gradle
+          fi
+          npx cap sync android
+      - name: Gerar APK Universal + AAB Assinado Release
+        script: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease bundleRelease \
+            -Pandroid.injected.signing.store.file="$CM_KEYSTORE_PATH" \
+            -Pandroid.injected.signing.store.password="$CM_KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$CM_KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$CM_KEY_PASSWORD"
+    artifacts:
+      - android/app/build/outputs/apk/release/*.apk
+      - android/app/build/outputs/bundle/release/*.aab

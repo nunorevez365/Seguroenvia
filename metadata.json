@@ -1,0 +1,6 @@
+{
+  "name": "SeguroEnvio",
+  "description": "Aplicação para mediadores de seguros importarem ficheiros Excel, enviarem avisos de pagamento e renovação por Gmail e acompanharem o estado de entrega no telemóvel Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
