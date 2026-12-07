@@ -12,7 +12,7 @@ workflows:
     scripts:
       - name: Instalar dependências Node
         script: |
-          npm install --no-audit --no-fund
+          npm install --legacy-peer-deps --no-audit --no-fund
       - name: Compilar aplicação Web (Vite)
         script: |
           npm run build
@@ -24,6 +24,10 @@ workflows:
           npx cap sync android
       - name: Gerar ficheiro APK Android
         script: |
+          SDK_PATH="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          if [ -n "$SDK_PATH" ]; then
+            echo "sdk.dir=$SDK_PATH" > android/local.properties
+          fi
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
@@ -44,7 +48,7 @@ workflows:
     scripts:
       - name: Instalar dependências Node
         script: |
-          npm install --no-audit --no-fund
+          npm install --legacy-peer-deps --no-audit --no-fund
       - name: Compilar aplicação Web (Vite)
         script: |
           npm run build
@@ -56,6 +60,10 @@ workflows:
           npx cap sync android
       - name: Gerar APK + AAB Assinado Release
         script: |
+          SDK_PATH="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          if [ -n "$SDK_PATH" ]; then
+            echo "sdk.dir=$SDK_PATH" > android/local.properties
+          fi
           cd android
           chmod +x gradlew
           ./gradlew assembleRelease bundleRelease \

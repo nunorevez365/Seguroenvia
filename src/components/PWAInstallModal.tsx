@@ -170,7 +170,7 @@ export const AndroidInstallModal: React.FC<AndroidInstallModalProps> = ({
                 </div>
                 <p className="text-sm text-slate-600 leading-relaxed">
                   Este projeto já inclui os ficheiros <strong>codemagic.yaml</strong> e{' '}
-                  <strong>capacitor.config.ts</strong> prontos para compilar um ficheiro{' '}
+                  <strong>capacitor.config.json</strong> prontos para compilar um ficheiro{' '}
                   <strong>.apk</strong> Android nativo automaticamente:
                 </p>
 
@@ -178,7 +178,7 @@ export const AndroidInstallModal: React.FC<AndroidInstallModalProps> = ({
                   <li>Exporte ou envie o código deste projeto para um repositório GitHub.</li>
                   <li>
                     Aceda a <strong>codemagic.io</strong>, associe o repositório e escolha o
-                    workflow <strong>SeguroEnvio Android APK (Instalável Direto)</strong>.
+                    workflow <strong>SeguroEnvio Android APK (Plano Gratuito)</strong>.
                   </li>
                   <li>
                     Clique em <strong>Start new build</strong> e descarregue o ficheiro{' '}
