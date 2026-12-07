@@ -85,7 +85,7 @@ function buildHtmlEmail(
     .split('\n\n')
     .map((block) => {
       const escaped = escapeHtml(block).replace(/\n/g, '<br/>');
-      return `<p style="margin:0 0 12px 0;color:#1e293b;font-size:14px;line-height:1.6;">${escaped}</p>`;
+      return `<p style="margin:0 0 14px 0;font-size:14px;line-height:1.6;">${escaped}</p>`;
     })
     .join('');
 
@@ -93,34 +93,19 @@ function buildHtmlEmail(
     (r) => r.paymentMethod === 'multibanco' && r.entidade && r.referencia
   );
 
+  // Only include a subtle summary block for grouped multi-policy Multibanco emails;
+  // single emails already carry the exact Entidade/Referência/Valor in the body text,
+  // keeping text/plain and text/html closely aligned for maximum inbox deliverability.
   const paymentBox =
-    mbRecords.length > 0
-      ? `<div style="margin:18px 0 4px 0;padding:14px 16px;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
-          <div style="font-size:11px;font-weight:700;color:#1e3a8a;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:10px;">Dados Multibanco</div>
+    mbRecords.length > 1
+      ? `<div style="margin:16px 0 4px 0;padding:12px 14px;border:1px solid #cbd5e1;border-radius:6px;">
+          <div style="font-size:12px;font-weight:700;margin-bottom:8px;">Resumo Multibanco</div>
           ${mbRecords
             .map(
               (r, idx) => `
-            <div style="${idx > 0 ? 'margin-top:12px;padding-top:12px;border-top:1px solid #e2e8f0;' : ''}">
-              <div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:2px;">
-                ${escapeHtml(expandRamo(r.descricao))}${r.matricula ? ` · ${escapeHtml(r.matricula)}` : ''}
-              </div>
-              <div style="font-size:12px;color:#64748b;margin-bottom:10px;">
-                Período: ${escapeHtml(r.dataInicio)} a ${escapeHtml(r.dataFim)}
-              </div>
-              <table role="presentation" style="width:100%;border-collapse:collapse;font-size:13px;color:#0f172a;">
-                <tr>
-                  <td style="padding:3px 0;color:#475569;">Entidade</td>
-                  <td style="padding:3px 0;text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;color:#0f172a;">${escapeHtml(r.entidade)}</td>
-                </tr>
-                <tr>
-                  <td style="padding:3px 0;color:#475569;">Referência</td>
-                  <td style="padding:3px 0;text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;color:#0f172a;">${escapeHtml(formatReferencia(r.referencia))}</td>
-                </tr>
-                <tr>
-                  <td style="padding:3px 0;color:#475569;">Valor</td>
-                  <td style="padding:3px 0;text-align:right;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-weight:700;color:#1e3a8a;">${escapeHtml(formatCurrency(r.total))}</td>
-                </tr>
-              </table>
+            <div style="${idx > 0 ? 'margin-top:10px;padding-top:10px;border-top:1px solid #e2e8f0;' : ''}font-size:13px;line-height:1.5;">
+              <div><strong>${escapeHtml(expandRamo(r.descricao))}${r.matricula ? ` (${escapeHtml(r.matricula)})` : ''}</strong> — ${escapeHtml(r.dataInicio)} a ${escapeHtml(r.dataFim)}</div>
+              <div>Entidade: <strong>${escapeHtml(r.entidade)}</strong> | Referência: <strong>${escapeHtml(formatReferencia(r.referencia))}</strong> | Valor: <strong>${escapeHtml(formatCurrency(r.total))}</strong></div>
             </div>`
             )
             .join('')}
@@ -134,19 +119,10 @@ function buildHtmlEmail(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(subject)}</title>
 </head>
-<body style="margin:0;padding:12px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;">
-  <div style="max-width:560px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
-    <div style="padding:16px 20px;background-color:#0f172a;color:#ffffff;">
-      <div style="font-size:15px;font-weight:700;letter-spacing:-0.01em;">Regra Feliz — Mediação de Seguros</div>
-      <div style="font-size:12px;color:#cbd5e1;margin-top:2px;">geral@regrafeliz.pt</div>
-    </div>
-    <div style="padding:20px;">
-      ${paragraphs}
-      ${paymentBox}
-    </div>
-    <div style="padding:12px 20px;background-color:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;line-height:1.5;">
-      Aviso informativo referente à sua apólice de seguro. Para qualquer questão ou atualização de contacto, responda diretamente a este email.
-    </div>
+<body style="margin:0;padding:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;">
+  <div style="max-width:600px;">
+    ${paragraphs}
+    ${paymentBox}
   </div>
 </body>
 </html>`;

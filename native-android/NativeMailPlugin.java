@@ -11,15 +11,19 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -44,7 +48,6 @@ import javax.mail.internet.MimeMultipart;
 public class NativeMailPlugin extends Plugin {
 
     private static final long SESSION_TTL_MS = 4L * 60L * 60L * 1000L; // 4 hours
-    private static final SecureRandom RANDOM = new SecureRandom();
     private final ExecutorService executor = Executors.newCachedThreadPool();
 
     private static class MailSessionData {
@@ -111,16 +114,6 @@ public class NativeMailPlugin extends Plugin {
         return port == 143 || port == 993;
     }
 
-    private static String randomHex(int byteLen) {
-        byte[] bytes = new byte[byteLen];
-        RANDOM.nextBytes(bytes);
-        StringBuilder sb = new StringBuilder(byteLen * 2);
-        for (byte b : bytes) {
-            sb.append(String.format(Locale.US, "%02x", b));
-        }
-        return sb.toString();
-    }
-
     private static String extractDomain(String email) {
         if (email != null) {
             int atIdx = email.indexOf('@');
@@ -132,6 +125,64 @@ public class NativeMailPlugin extends Plugin {
             }
         }
         return "regrafeliz.pt";
+    }
+
+    /**
+     * When a user configures mail.example.com / smtp.example.com / imap.example.com
+     * and the server presents a valid CA certificate for example.com on the exact same IP,
+     * returns the verified parent domain so standard mail.* hostnames work seamlessly
+     * without weakening TLS certificate validation.
+     */
+    private static String findSameIpParentHost(String host) {
+        if (host == null) return null;
+        String lower = host.trim().toLowerCase(Locale.US);
+        String candidate = null;
+        for (String prefix : Arrays.asList("mail.", "smtp.", "imap.", "webmail.")) {
+            if (lower.startsWith(prefix)) {
+                String rest = lower.substring(prefix.length());
+                if (rest.contains(".")) {
+                    candidate = rest;
+                }
+                break;
+            }
+        }
+        if (candidate == null) return null;
+        try {
+            InetAddress[] origAddrs = InetAddress.getAllByName(lower);
+            InetAddress[] parentAddrs = InetAddress.getAllByName(candidate);
+            Set<String> origIps = new HashSet<>();
+            for (InetAddress a : origAddrs) {
+                origIps.add(a.getHostAddress());
+            }
+            for (InetAddress a : parentAddrs) {
+                if (origIps.contains(a.getHostAddress())) {
+                    return candidate;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static boolean isHostnameIdentityError(Throwable t) {
+        Throwable cur = t;
+        while (cur != null) {
+            String msg = cur.getMessage();
+            if (msg != null) {
+                String lower = msg.toLowerCase(Locale.US);
+                if (
+                    lower.contains("verify identity") ||
+                    lower.contains("hostname") ||
+                    lower.contains("subject alternative") ||
+                    lower.contains("sslpeerunverified")
+                ) {
+                    return true;
+                }
+            }
+            if (cur.getCause() == cur) break;
+            cur = cur.getCause();
+        }
+        return false;
     }
 
     private static Properties buildSmtpProperties(String host, int port, String senderDomain) {
@@ -197,10 +248,103 @@ public class NativeMailPlugin extends Plugin {
         if (lower.contains("timed out") || lower.contains("timeout")) {
             return "Tempo esgotado ao ligar ao servidor. Experimente alternar entre a porta 465 (SSL) e 587 (STARTTLS).";
         }
-        if (lower.contains("ssl") || lower.contains("handshake") || lower.contains("certificate")) {
-            return "Erro de certificado SSL/TLS no servidor (" + best + "). Verifique a porta (465 SSL vs 587 STARTTLS) e o nome exato do servidor.";
+        if (lower.contains("ssl") || lower.contains("handshake") || lower.contains("certificate") || lower.contains("verify identity")) {
+            return "Erro de certificado SSL/TLS no servidor (" + best + "). Verifique a porta (465 SSL vs 587 STARTTLS) e o nome do servidor.";
         }
         return best;
+    }
+
+    private static String connectSmtpWithParentFallback(
+        String requestedHost,
+        int port,
+        String email,
+        String password
+    ) throws Exception {
+        String senderDomain = extractDomain(email);
+        Transport transport = null;
+        try {
+            Properties smtpProps = buildSmtpProperties(requestedHost, port, senderDomain);
+            Session smtpSession = Session.getInstance(smtpProps);
+            transport = smtpSession.getTransport("smtp");
+            transport.connect(requestedHost, port, email, password);
+            transport.close();
+            transport = null;
+            return requestedHost;
+        } catch (Exception firstErr) {
+            if (transport != null) {
+                try {
+                    transport.close();
+                } catch (Exception ignored) {
+                }
+                transport = null;
+            }
+            if (isHostnameIdentityError(firstErr)) {
+                String parentHost = findSameIpParentHost(requestedHost);
+                if (parentHost != null) {
+                    Properties parentProps = buildSmtpProperties(parentHost, port, senderDomain);
+                    Session parentSession = Session.getInstance(parentProps);
+                    transport = parentSession.getTransport("smtp");
+                    try {
+                        transport.connect(parentHost, port, email, password);
+                        return parentHost;
+                    } finally {
+                        try {
+                            transport.close();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+            throw firstErr;
+        }
+    }
+
+    private static String connectImapWithParentFallback(
+        String requestedHost,
+        int port,
+        String email,
+        String password
+    ) {
+        String proto = (port == 993) ? "imaps" : "imap";
+        Store store = null;
+        try {
+            Properties imapProps = buildImapProperties(requestedHost, port);
+            Session imapSession = Session.getInstance(imapProps);
+            store = imapSession.getStore(proto);
+            store.connect(requestedHost, port, email, password);
+            store.close();
+            return requestedHost;
+        } catch (Exception firstErr) {
+            if (store != null) {
+                try {
+                    store.close();
+                } catch (Exception ignored) {
+                }
+                store = null;
+            }
+            if (isHostnameIdentityError(firstErr)) {
+                String parentHost = findSameIpParentHost(requestedHost);
+                if (parentHost != null) {
+                    try {
+                        Properties parentProps = buildImapProperties(parentHost, port);
+                        Session parentSession = Session.getInstance(parentProps);
+                        store = parentSession.getStore(proto);
+                        store.connect(parentHost, port, email, password);
+                        return parentHost;
+                    } catch (Exception ignored) {
+                        return null;
+                    } finally {
+                        if (store != null) {
+                            try {
+                                store.close();
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                }
+            }
+            return null;
+        }
     }
 
     @PluginMethod
@@ -209,10 +353,12 @@ public class NativeMailPlugin extends Plugin {
         final String password = call.getString("password", "");
         final String fromName = sanitizeHeader(call.getString("fromName", "Regra Feliz — Mediação de Seguros"));
         final String smtpHost = sanitizeHeader(call.getString("smtpHost", "")).toLowerCase(Locale.US);
-        final int smtpPort = call.getInt("smtpPort", 465);
+        final Integer smtpPortObj = call.getInt("smtpPort", 465);
+        final int smtpPort = smtpPortObj != null ? smtpPortObj : 465;
         final String imapHostRaw = sanitizeHeader(call.getString("imapHost", smtpHost)).toLowerCase(Locale.US);
         final String imapHost = imapHostRaw.isEmpty() ? smtpHost : imapHostRaw;
-        final int imapPort = call.getInt("imapPort", 993);
+        final Integer imapPortObj = call.getInt("imapPort", 993);
+        final int imapPort = imapPortObj != null ? imapPortObj : 993;
 
         if (email.isEmpty() || !email.contains("@")) {
             call.reject("Endereço de email inválido.");
@@ -238,44 +384,21 @@ public class NativeMailPlugin extends Plugin {
         executor.execute(() -> {
             ClassLoader originalCl = Thread.currentThread().getContextClassLoader();
             Thread.currentThread().setContextClassLoader(NativeMailPlugin.class.getClassLoader());
-            Transport transport = null;
             try {
-                // 1. Verify SMTP connection & authentication
-                Properties smtpProps = buildSmtpProperties(smtpHost, smtpPort, extractDomain(email));
-                Session smtpSession = Session.getInstance(smtpProps);
-                transport = smtpSession.getTransport("smtp");
-                transport.connect(smtpHost, smtpPort, email, password);
-                transport.close();
-                transport = null;
+                // 1. Verify SMTP connection (supports mail.* with valid same-IP parent SSL certs)
+                String verifiedSmtpHost = connectSmtpWithParentFallback(smtpHost, smtpPort, email, password);
 
-                // 2. Quick optional IMAP verification (never blocks SMTP login if IMAP uses a different host)
-                boolean imapOk = false;
-                Store store = null;
-                try {
-                    Properties imapProps = buildImapProperties(imapHost, imapPort);
-                    Session imapSession = Session.getInstance(imapProps);
-                    String proto = (imapPort == 993) ? "imaps" : "imap";
-                    store = imapSession.getStore(proto);
-                    store.connect(imapHost, imapPort, email, password);
-                    imapOk = true;
-                } catch (Exception ignored) {
-                    imapOk = false;
-                } finally {
-                    if (store != null) {
-                        try {
-                            store.close();
-                        } catch (Exception ignored) {
-                        }
-                    }
-                }
+                // 2. Quick optional IMAP verification
+                String verifiedImapHost = connectImapWithParentFallback(imapHost, imapPort, email, password);
+                boolean imapOk = (verifiedImapHost != null);
 
                 activeSession = new MailSessionData(
                     email,
                     password,
                     fromName.isEmpty() ? email : fromName,
-                    smtpHost,
+                    verifiedSmtpHost,
                     smtpPort,
-                    imapHost,
+                    imapOk ? verifiedImapHost : imapHost,
                     imapPort,
                     imapOk
                 );
@@ -290,12 +413,6 @@ public class NativeMailPlugin extends Plugin {
             } catch (Exception ex) {
                 call.reject("Falha na ligação SMTP: " + extractFriendlyError(ex));
             } finally {
-                if (transport != null) {
-                    try {
-                        transport.close();
-                    } catch (Exception ignored) {
-                    }
-                }
                 Thread.currentThread().setContextClassLoader(originalCl);
             }
         });
@@ -333,7 +450,8 @@ public class NativeMailPlugin extends Plugin {
                 Properties smtpProps = buildSmtpProperties(sessionData.smtpHost, sessionData.smtpPort, senderDomain);
                 Session smtpSession = Session.getInstance(smtpProps);
 
-                final String customMessageId = "<seguro." + System.currentTimeMillis() + "." + randomHex(6) + "@" + senderDomain + ">";
+                // Clean RFC 5322 UUID Message-ID matching standard desktop/mobile mail clients
+                final String customMessageId = "<" + UUID.randomUUID().toString() + "@" + senderDomain + ">";
 
                 MimeMessage message = new MimeMessage(smtpSession) {
                     @Override
@@ -343,24 +461,25 @@ public class NativeMailPlugin extends Plugin {
                 };
 
                 message.setFrom(new InternetAddress(sessionData.email, sessionData.fromName, "UTF-8"));
-                message.setReplyTo(new Address[] { new InternetAddress(sessionData.email, sessionData.fromName, "UTF-8") });
                 message.setRecipient(Message.RecipientType.TO, new InternetAddress(to));
                 message.setSubject(subject, "UTF-8");
                 message.setSentDate(new Date());
-                message.setHeader("X-Auto-Response-Suppress", "OOF, AutoReply");
-                message.setHeader("Auto-Submitted", "no");
 
-                MimeMultipart multipart = new MimeMultipart("alternative");
+                if (htmlBody != null && !htmlBody.trim().isEmpty()) {
+                    MimeMultipart multipart = new MimeMultipart("alternative");
 
-                MimeBodyPart textPart = new MimeBodyPart();
-                textPart.setText(textBody != null ? textBody : "", "UTF-8", "plain");
-                multipart.addBodyPart(textPart);
+                    MimeBodyPart textPart = new MimeBodyPart();
+                    textPart.setText(textBody != null ? textBody : "", "UTF-8", "plain");
+                    multipart.addBodyPart(textPart);
 
-                MimeBodyPart htmlPart = new MimeBodyPart();
-                htmlPart.setContent(htmlBody != null ? htmlBody : "", "text/html; charset=UTF-8");
-                multipart.addBodyPart(htmlPart);
+                    MimeBodyPart htmlPart = new MimeBodyPart();
+                    htmlPart.setContent(htmlBody, "text/html; charset=UTF-8");
+                    multipart.addBodyPart(htmlPart);
 
-                message.setContent(multipart);
+                    message.setContent(multipart);
+                } else {
+                    message.setText(textBody != null ? textBody : "", "UTF-8", "plain");
+                }
                 message.saveChanges();
 
                 transport = smtpSession.getTransport("smtp");
@@ -465,7 +584,7 @@ public class NativeMailPlugin extends Plugin {
                 inbox.open(Folder.READ_ONLY);
 
                 int totalMsgs = inbox.getMessageCount();
-                List<String[]> bounceEntries = new ArrayList<>(); // [combinedLower, snippet]
+                List<String[]> bounceEntries = new ArrayList<>();
                 Map<String, String> replySenders = new HashMap<>();
 
                 if (totalMsgs > 0) {

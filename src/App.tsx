@@ -548,11 +548,19 @@ export default function App() {
   };
 
   const handleSendTestEmail = async (toEmail: string) => {
+    const senderName = savedSmtpConfig.fromName || savedSmtpConfig.email;
+    const textBody = `Olá,\n\nEsta mensagem serve apenas para confirmar que a conta ${savedSmtpConfig.email} está pronta para enviar avisos aos clientes.\n\nPode responder a este email caso pretenda confirmar a receção.\n\nCom os melhores cumprimentos,\n${senderName}`;
+    const safeParagraphs = textBody
+      .split('\n\n')
+      .map((p) => `<p style="margin:0 0 14px 0;font-size:14px;line-height:1.6;">${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}</p>`)
+      .join('');
+    const htmlBody = `<!DOCTYPE html><html lang="pt"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head><body style="margin:0;padding:16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111827;"><div style="max-width:600px;">${safeParagraphs}</div></body></html>`;
+
     await sendSmtpMessage({
       to: toEmail,
-      subject: 'Email de Teste — SeguroEnvio (Regra Feliz)',
-      textBody: `Olá,\n\nEste é um email de teste enviado através da aplicação SeguroEnvio a partir da conta ${savedSmtpConfig.email}.\n\nSe recebeu esta mensagem, a ligação SMTP está a funcionar corretamente.\n\n${templates.assinatura}`,
-      htmlBody: `<div style="font-family:sans-serif;padding:20px;color:#0f172a;"><h2 style="color:#1d4ed8;margin-top:0;">Ligação SMTP Confirmada</h2><p>Este email de teste foi enviado com sucesso pela aplicação <strong>SeguroEnvio</strong> através da conta <code>${savedSmtpConfig.email}</code>.</p><p style="color:#475569;font-size:13px;">Servidor: ${savedSmtpConfig.smtpHost}:${savedSmtpConfig.smtpPort}</p></div>`,
+      subject: `Confirmação de envio — ${senderName}`,
+      textBody,
+      htmlBody,
     });
     appendLog('success', `Email de teste enviado para ${toEmail}.`);
   };

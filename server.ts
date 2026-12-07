@@ -124,6 +124,43 @@ async function assertSafeMailHost(
   return cleaned;
 }
 
+async function findSameIpParentHost(host: string): Promise<string | null> {
+  const lower = host.trim().toLowerCase();
+  const prefixes = ['mail.', 'smtp.', 'imap.', 'webmail.'];
+  let candidate: string | null = null;
+  for (const prefix of prefixes) {
+    if (lower.startsWith(prefix)) {
+      const rest = lower.slice(prefix.length);
+      if (rest.includes('.')) candidate = rest;
+      break;
+    }
+  }
+  if (!candidate) return null;
+  try {
+    const [origRecords, parentRecords] = await Promise.all([
+      dns.lookup(lower, { all: true }),
+      dns.lookup(candidate, { all: true }),
+    ]);
+    const origIps = new Set(origRecords.map((r) => r.address));
+    const sharesIp = parentRecords.some(
+      (r) => origIps.has(r.address) && !isPrivateOrReservedIp(r.address)
+    );
+    return sharesIp ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+function isHostnameIdentityError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
+  return (
+    msg.includes('altname') ||
+    msg.includes('hostname') ||
+    msg.includes('verify identity') ||
+    msg.includes('does not match certificate')
+  );
+}
+
 function sanitizeHeaderValue(value: string): string {
   return String(value || '')
     .replace(/[\r\n]+/g, ' ')
@@ -266,13 +303,28 @@ async function startServer() {
         createdAt: Date.now(),
       };
 
-      const transporter = createSmtpTransporter(candidateSession);
-      await transporter.verify();
+      try {
+        const transporter = createSmtpTransporter(candidateSession);
+        await transporter.verify();
+      } catch (smtpErr: unknown) {
+        if (isHostnameIdentityError(smtpErr)) {
+          const parentHost = await findSameIpParentHost(candidateSession.smtpHost);
+          if (parentHost) {
+            candidateSession.smtpHost = parentHost;
+            const retryTransporter = createSmtpTransporter(candidateSession);
+            await retryTransporter.verify();
+          } else {
+            throw smtpErr;
+          }
+        } else {
+          throw smtpErr;
+        }
+      }
 
       // Quick optional IMAP verification (does not fail login if IMAP uses a different host/port)
-      try {
+      const tryImapVerify = async (hostToTry: string): Promise<boolean> => {
         const imapClient = new ImapFlow({
-          host: candidateSession.imapHost,
+          host: hostToTry,
           port: candidateSession.imapPort,
           secure: candidateSession.imapSecure,
           auth: {
@@ -283,9 +335,27 @@ async function startServer() {
         });
         await imapClient.connect();
         await imapClient.logout();
-        candidateSession.imapVerified = true;
-      } catch {
-        candidateSession.imapVerified = false;
+        return true;
+      };
+
+      try {
+        candidateSession.imapVerified = await tryImapVerify(candidateSession.imapHost);
+      } catch (imapErr: unknown) {
+        if (isHostnameIdentityError(imapErr)) {
+          const parentImap = await findSameIpParentHost(candidateSession.imapHost);
+          if (parentImap) {
+            try {
+              candidateSession.imapVerified = await tryImapVerify(parentImap);
+              candidateSession.imapHost = parentImap;
+            } catch {
+              candidateSession.imapVerified = false;
+            }
+          } else {
+            candidateSession.imapVerified = false;
+          }
+        } else {
+          candidateSession.imapVerified = false;
+        }
       }
 
       const sessionToken = crypto.randomBytes(32).toString('hex');
@@ -343,21 +413,16 @@ async function startServer() {
       }
 
       const senderDomain = auth.session.email.split('@')[1] || 'regrafeliz.pt';
-      const customMessageId = `<seguro.${Date.now()}.${crypto.randomBytes(6).toString('hex')}@${senderDomain}>`;
+      const customMessageId = `<${crypto.randomUUID()}@${senderDomain}>`;
 
       const transporter = createSmtpTransporter(auth.session);
       const info = await transporter.sendMail({
         from: `"${auth.session.fromName.replace(/"/g, '')}" <${auth.session.email}>`,
-        replyTo: auth.session.email,
         to,
         subject,
         text: textBody,
-        html: htmlBody,
+        html: htmlBody || undefined,
         messageId: customMessageId,
-        headers: {
-          'X-Auto-Response-Suppress': 'OOF, AutoReply',
-          'Auto-Submitted': 'no',
-        },
       });
 
       res.json({
