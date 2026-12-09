@@ -144,7 +144,15 @@ export function detectColumnMapping(headers: string[]): ColumnMapping {
     sdd: findHeader([/^(sdd|debito|pagamento|cobranca)/]),
     entidade: findHeader([/(entidade ?mu|entidade|ent ?mb)/]),
     referencia: findHeader([/(referencia|ref ?mb|ref)/]),
-    apolice: findHeader([/(apolice|recibo|numero|n ?apolice)/]),
+    apolice: findHeader([
+      /^(n ?|num ?|numero ?)?(apolice|apol|poliza)$/,
+      /(n ?apolice|apolice|apol|poliza)/,
+    ]),
+    recibo: findHeader([
+      /^(n ?|num ?|numero ?)?(recibo|rec|documento|doc|fatura|aviso)$/,
+      /(n ?recibo|num ?recibo|numero ?recibo|recibo(?! valor)|^rec\b)/,
+    ]),
+    seguradora: findHeader([/^(seguradora|companhia|cia|entidade seg)/, /(seguradora|companhia)/]),
   };
 }
 
@@ -233,6 +241,10 @@ export function extractSheetRows(
     'cliente',
     'segurado',
     'email',
+    'apolice',
+    'recibo',
+    'seguradora',
+    'companhia',
   ];
 
   for (let i = 0; i < Math.min(matrix.length, 10); i++) {
@@ -303,6 +315,20 @@ export function buildRecordsFromRows(
 
     const paymentMethod = detectPaymentMethod(total, sdd, entidade, referencia);
 
+    const rawFields: Record<string, string> = {};
+    for (const [colName, val] of Object.entries(row)) {
+      const cleanedVal = cleanString(val);
+      if (!cleanedVal) continue;
+      const normKey = normalizeName(colName).replace(/\s+/g, '_');
+      if (normKey) {
+        rawFields[normKey] = cleanedVal;
+      }
+      const compactKey = normKey.replace(/_/g, '');
+      if (compactKey) {
+        rawFields[compactKey] = cleanedVal;
+      }
+    }
+
     records.push({
       id: `rec-${index + 1}-${Date.now()}`,
       rowNumber: index + 2,
@@ -320,6 +346,9 @@ export function buildRecordsFromRows(
       entidade,
       referencia,
       apolice: mapping.apolice ? cleanString(row[mapping.apolice]) : undefined,
+      recibo: mapping.recibo ? cleanString(row[mapping.recibo]) : undefined,
+      seguradora: mapping.seguradora ? cleanString(row[mapping.seguradora]) : undefined,
+      rawFields,
       paymentMethod,
       // Auto-select valid payable records; leave negative estornos unselected by default for safety
       selected: paymentMethod !== 'estorno',
@@ -526,6 +555,8 @@ export function generateSampleRecords(contacts: ClientContact[]): InsuranceRecor
       sdd: item.sdd,
       entidade: item.entidade,
       referencia: item.referencia,
+      apolice: `AP-2026-${String(1040 + idx)}`,
+      recibo: `REC-${String(88401 + idx)}`,
       paymentMethod,
       selected: paymentMethod !== 'estorno',
     };
@@ -537,6 +568,8 @@ export function downloadTemplateExcel(): void {
     {
       Cliente: 'AUGUSTO FIALHO MENDES',
       Email: 'augusto.fialho@exemplo.pt',
+      Apolice: 'AP-2026-1042',
+      Recibo: 'REC-88403',
       Espec: 'CONTI',
       Descri: 'AUTOM',
       'Data Inicio': '02-02-2026',
@@ -551,6 +584,8 @@ export function downloadTemplateExcel(): void {
     {
       Cliente: 'CONCEIÇÃO PEDRO SILVA',
       Email: 'conceicao.pedro@exemplo.pt',
+      Apolice: 'AP-2026-1049',
+      Recibo: 'REC-88410',
       Espec: 'CONTI',
       Descri: 'AUTOM',
       'Data Inicio': '12-02-2026',

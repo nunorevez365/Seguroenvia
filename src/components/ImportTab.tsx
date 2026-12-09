@@ -49,6 +49,9 @@ type RecordFilter = 'todos' | 'multibanco' | 'debito_direto' | 'sem_email' | 'es
 const MAPPING_LABELS: Array<{ key: keyof ColumnMapping; label: string }> = [
   { key: 'cliente', label: 'Cliente / Segurado' },
   { key: 'email', label: 'Email' },
+  { key: 'apolice', label: 'Apólice' },
+  { key: 'recibo', label: 'Recibo' },
+  { key: 'seguradora', label: 'Seguradora / Companhia' },
   { key: 'descricao', label: 'Descrição / Ramo' },
   { key: 'matricula', label: 'Matrícula' },
   { key: 'dataInicio', label: 'Data Início' },
@@ -122,7 +125,9 @@ export const ImportTab: React.FC<ImportTabProps> = ({
         r.cliente.toLowerCase().includes(q) ||
         r.email.toLowerCase().includes(q) ||
         r.matricula.toLowerCase().includes(q) ||
-        r.referencia.toLowerCase().includes(q)
+        r.referencia.toLowerCase().includes(q) ||
+        (r.apolice || '').toLowerCase().includes(q) ||
+        (r.recibo || '').toLowerCase().includes(q)
       );
     });
   }, [records, filter, search]);
@@ -493,6 +498,13 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                           <div className="font-mono text-xs text-slate-500 tabular-nums">
                             {rec.matricula || 'Sem matrícula'}
                           </div>
+                          {(rec.apolice || rec.recibo) && (
+                            <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                              {rec.apolice ? `Ap: ${rec.apolice}` : ''}
+                              {rec.apolice && rec.recibo ? ' · ' : ''}
+                              {rec.recibo ? `Rec: ${rec.recibo}` : ''}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 align-middle whitespace-nowrap font-mono text-xs tabular-nums text-slate-600">
                           <div>{rec.dataInicio || '—'}</div>
@@ -560,6 +572,13 @@ export const ImportTab: React.FC<ImportTabProps> = ({
                             {' · '}
                             <span className={`font-medium ${pm.tone}`}>{pm.text}</span>
                           </div>
+                          {(rec.apolice || rec.recibo) && (
+                            <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                              {rec.apolice ? `Apólice: ${rec.apolice}` : ''}
+                              {rec.apolice && rec.recibo ? ' · ' : ''}
+                              {rec.recibo ? `Recibo: ${rec.recibo}` : ''}
+                            </div>
+                          )}
                         </div>
                       </label>
                       <div className="text-right shrink-0">

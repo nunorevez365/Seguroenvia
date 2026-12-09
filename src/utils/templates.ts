@@ -68,12 +68,40 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function replaceVariables(template: string, vars: Record<string, string>): string {
-  let result = template;
-  for (const [key, val] of Object.entries(vars)) {
-    result = result.split(`{${key}}`).join(val);
+function normalizeVarKey(key: string): string {
+  return key
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+function replaceVariables(
+  template: string,
+  vars: Record<string, string>,
+  rawFields?: Record<string, string>
+): string {
+  const normalizedLookup: Record<string, string> = {};
+  if (rawFields) {
+    for (const [k, v] of Object.entries(rawFields)) {
+      normalizedLookup[normalizeVarKey(k)] = v;
+      normalizedLookup[normalizeVarKey(k).replace(/_/g, '')] = v;
+    }
   }
-  return result;
+  for (const [k, v] of Object.entries(vars)) {
+    const norm = normalizeVarKey(k);
+    normalizedLookup[norm] = v;
+    normalizedLookup[norm.replace(/_/g, '')] = v;
+  }
+
+  return template.replace(/\{([^{}]+)\}/g, (match, rawKey: string) => {
+    const norm = normalizeVarKey(rawKey);
+    if (norm in normalizedLookup) return normalizedLookup[norm];
+    const compact = norm.replace(/_/g, '');
+    if (compact in normalizedLookup) return normalizedLookup[compact];
+    return match;
+  });
 }
 
 function buildHtmlEmail(
@@ -138,9 +166,19 @@ export function renderSingleRecordEmail(
   const matriculaSufixo = record.matricula ? ` · ${record.matricula}` : '';
   const matriculaTexto = record.matricula ? ` (Matrícula ${record.matricula})` : '';
 
+  const apoliceVal = record.apolice?.trim() || '';
+  const reciboVal = record.recibo?.trim() || '';
+  const seguradoraVal = record.seguradora?.trim() || '';
+
   const vars: Record<string, string> = {
     cliente: record.cliente,
     ramo,
+    apolice: apoliceVal || '—',
+    n_apolice: apoliceVal || '—',
+    recibo: reciboVal || '—',
+    n_recibo: reciboVal || '—',
+    seguradora: seguradoraVal || '—',
+    companhia: seguradoraVal || '—',
     matricula: record.matricula || 'N/D',
     matricula_sufixo: matriculaSufixo,
     matricula_texto: matriculaTexto,
@@ -165,8 +203,8 @@ export function renderSingleRecordEmail(
     bodyTpl = templates.estornoBody;
   }
 
-  const subject = replaceVariables(subjectTpl, vars);
-  const textBody = replaceVariables(bodyTpl, vars);
+  const subject = replaceVariables(subjectTpl, vars, record.rawFields);
+  const textBody = replaceVariables(bodyTpl, vars, record.rawFields);
   const htmlBody = buildHtmlEmail(subject, textBody, [record]);
   return { subject, textBody, htmlBody };
 }
@@ -183,6 +221,8 @@ export function renderGroupedRecordsEmail(
   const listaRecibos = records
     .map((r, idx) => {
       const ramo = expandRamo(r.descricao);
+      const apol = r.apolice ? ` | Apólice: ${r.apolice}` : '';
+      const recNum = r.recibo ? ` | Recibo: ${r.recibo}` : '';
       const mat = r.matricula ? ` | Matrícula: ${r.matricula}` : '';
       const period = `${r.dataInicio || '?'} a ${r.dataFim || '?'}`;
       const payInfo =
@@ -193,20 +233,31 @@ export function renderGroupedRecordsEmail(
             : r.paymentMethod === 'estorno'
               ? 'Estorno / Crédito'
               : 'Pagamento direto';
-      return `${idx + 1}. ${ramo}${mat}\n   Período: ${period} | Valor: ${formatCurrency(r.total)}\n   ${payInfo}`;
+      return `${idx + 1}. ${ramo}${apol}${recNum}${mat}\n   Período: ${period} | Valor: ${formatCurrency(r.total)}\n   ${payInfo}`;
     })
     .join('\n\n');
+
+  const apolicesList = records
+    .map((r) => r.apolice?.trim())
+    .filter((v): v is string => Boolean(v))
+    .join(', ');
+  const recibosList = records
+    .map((r) => r.recibo?.trim())
+    .filter((v): v is string => Boolean(v))
+    .join(', ');
 
   const vars: Record<string, string> = {
     cliente: records[0].cliente,
     quantidade: String(records.length),
     valor: formatCurrency(totalAmount),
+    apolice: apolicesList || '—',
+    recibo: recibosList || '—',
     lista_recibos: listaRecibos,
     assinatura: templates.assinatura,
   };
 
-  const subject = replaceVariables(templates.groupedSubject, vars);
-  const textBody = replaceVariables(templates.groupedBody, vars);
+  const subject = replaceVariables(templates.groupedSubject, vars, records[0].rawFields);
+  const textBody = replaceVariables(templates.groupedBody, vars, records[0].rawFields);
   const htmlBody = buildHtmlEmail(subject, textBody, records);
   return { subject, textBody, htmlBody };
 }

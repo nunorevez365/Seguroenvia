@@ -17,7 +17,10 @@ type TemplateKind = 'multibanco' | 'debito' | 'estorno' | 'agrupado';
 
 const VARIABLES_SINGLE = [
   '{cliente}',
+  '{apolice}',
+  '{recibo}',
   '{ramo}',
+  '{seguradora}',
   '{matricula}',
   '{data_inicio}',
   '{data_fim}',
@@ -31,6 +34,8 @@ const VARIABLES_SINGLE = [
 const VARIABLES_GROUPED = [
   '{cliente}',
   '{quantidade}',
+  '{apolice}',
+  '{recibo}',
   '{valor}',
   '{lista_recibos}',
   '{assinatura}',
@@ -60,6 +65,9 @@ export const TemplatesTab: React.FC<TemplatesTabProps> = ({
       sdd: '',
       entidade: '20809',
       referencia: '689376657',
+      apolice: 'AP-2026-1042',
+      recibo: 'REC-88403',
+      seguradora: 'Fidelidade',
       paymentMethod: 'multibanco',
       selected: true,
     };

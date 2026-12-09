@@ -27,6 +27,9 @@ export interface InsuranceRecord {
   entidade: string;
   referencia: string;
   apolice?: string;
+  recibo?: string;
+  seguradora?: string;
+  rawFields?: Record<string, string>;
   paymentMethod: PaymentMethod;
   selected: boolean;
 }
@@ -100,6 +103,8 @@ export interface ColumnMapping {
   entidade: string;
   referencia: string;
   apolice: string;
+  recibo: string;
+  seguradora: string;
 }
 
 export interface AntiSpamRules {
